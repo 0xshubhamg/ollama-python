@@ -2,12 +2,15 @@ from fastapi import FastAPI, Request, Header, HTTPException
 from fastapi.responses import JSONResponse
 import ollama
 import json
+import os
 import re
 
 app = FastAPI()
 
 # Define your secret API key
-API_KEY = "your-secret-key"
+API_KEY = os.environ.get("SCRAPER_API_KEY")
+if not API_KEY:
+    raise RuntimeError("Set SCRAPER_API_KEY before starting the server")
 
 async def get_llama_response(html_content, user_prompt, extra_content=None):
     """Ensures Llama returns only a valid JSON object"""
@@ -33,18 +36,11 @@ async def get_llama_response(html_content, user_prompt, extra_content=None):
     response = ollama.chat(model="llama3.2", messages=messages)
 
     try:
-        match = re.search(r"```(.*?)```", response["message"]["content"], re.DOTALL)
-        if match:
-            json_text = match.group(1).strip()
-            parsed_data = json.loads(json_text)
-
-            # **Ensure the response is an object, not an array**
-            if isinstance(parsed_data, list) and parsed_data:
-                parsed_data = parsed_data[0]  # Extract the first object from the array
-
-            return JSONResponse(parsed_data)  
+        content = response["message"]["content"]
+        fenced = re.search(r"```(?:json)?(.*?)```", content, re.DOTALL)
+        return JSONResponse(json.loads((fenced.group(1) if fenced else content).strip()))
     except (json.JSONDecodeError, KeyError):
-        return JSONResponse(content={"error": "Invalid response from Llama"}, status_code=500)
+        return JSONResponse(content={"error": "Invalid response from Llama"}, status_code=502)
 
 
 @app.post("/extract")
